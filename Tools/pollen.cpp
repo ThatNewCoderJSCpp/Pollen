@@ -236,6 +236,20 @@ private:
         const std::string gpu_warning = m_session.module_warning("gpu");
         if (!gpu_warning.empty()) warning += (warning.empty() ? "" : " ") + gpu_warning;
         f.push_back(clean(warning));
+        std::string power;
+        if (sn.cpu_watts || sn.gpu_watts) {
+            power = pollen::format_power(sn.cpu_watts.value_or(0.0) + sn.gpu_watts.value_or(0.0), "auto", 0);
+            std::string parts;
+            if (sn.cpu_watts) parts = "CPU " + pollen::format_power(*sn.cpu_watts, "W", 0);
+            if (sn.gpu_watts) parts += (parts.empty() ? "" : " \xc2\xb7 ") + std::string("GPU ") + pollen::format_power(*sn.gpu_watts, "W", 0);
+            if (sn.cpu_watts && sn.gpu_watts) power += " (" + parts + ")";
+            else power = parts;
+        }
+        if (sn.battery_present && sn.battery_percent) {
+            const std::string battery = "battery " + number(*sn.battery_percent, 0) + "%" + (sn.battery_state.empty() || sn.battery_state == "Unknown" ? std::string() : ", " + sn.battery_state);
+            power += (power.empty() ? "" : " \xc2\xb7 ") + battery;
+        }
+        f.push_back(power.empty() ? std::string("-") : clean(power));
         std::string line;
         for (std::size_t i = 0; i < f.size(); ++i) {
             if (i) line += '\t';

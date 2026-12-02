@@ -77,6 +77,8 @@ struct Nvml::Impl {
     Result (*clock)(Device, int, unsigned int*) = nullptr;
     Result (*graphics)(Device, unsigned int*, ProcessInfo*) = nullptr;
     Result (*compute)(Device, unsigned int*, ProcessInfo*) = nullptr;
+    Result (*power)(Device, unsigned int*) = nullptr;
+    Result (*power_limit)(Device, unsigned int*) = nullptr;
 
     template <typename F>
     void bind(F& fn, const char* n) {
@@ -99,6 +101,8 @@ struct Nvml::Impl {
         bind(clock, "nvmlDeviceGetClockInfo");
         bind(graphics, "nvmlDeviceGetGraphicsRunningProcesses");
         bind(compute, "nvmlDeviceGetComputeRunningProcesses");
+        bind(power, "nvmlDeviceGetPowerUsage");
+        bind(power_limit, "nvmlDeviceGetEnforcedPowerLimit");
         if (!init || !count || !handle || init() != ok) return false;
         unsigned int n = 0;
         if (count(&n) != ok || n == 0) return false;
@@ -162,6 +166,10 @@ std::optional<NvmlSample> Nvml::sample() {
         s.total = static_cast<double>(mem.total);
         s.used = static_cast<double>(mem.used);
     }
+    unsigned int milliwatts = 0;
+    if (m->power && m->power(m->device, &milliwatts) == ok) s.watts = milliwatts / 1000.0;
+    unsigned int limit = 0;
+    if (m->power_limit && m->power_limit(m->device, &limit) == ok && limit > 0) s.watts_limit = limit / 1000.0;
     m->processes(m->graphics, s);
     m->processes(m->compute, s);
     return s;

@@ -21,6 +21,10 @@
 #include <thread>
 #include <vector>
 
+#if !defined(_WIN32)
+#include <unistd.h>
+#endif
+
 static int g_fail = 0;
 static int g_pass = 0;
 
@@ -679,6 +683,145 @@ static void test_modules() {
     CHECK(format_span(90061, false, true, "clock") == "25:01:01");
 }
 
+static void test_power() {
+    namespace fs = std::filesystem;
+    using namespace pollen;
+    const fs::path root = fs::temp_directory_path() / "pollen-fake-power";
+    fs::remove_all(root);
+    write_file(root / "sys/class/powercap/intel-rapl:0/name", "package-0\n");
+    write_file(root / "sys/class/powercap/intel-rapl:0/energy_uj", "1000000\n");
+    write_file(root / "sys/class/powercap/intel-rapl:0/max_energy_range_uj", "65532610987\n");
+    write_file(root / "sys/class/powercap/intel-rapl:0/constraint_0_name", "long_term\n");
+    write_file(root / "sys/class/powercap/intel-rapl:0/constraint_0_power_limit_uw", "162000000\n");
+    write_file(root / "sys/class/powercap/intel-rapl:0:0/name", "core\n");
+    write_file(root / "sys/class/powercap/intel-rapl:0:0/energy_uj", "5\n");
+    write_file(root / "sys/class/powercap/intel-rapl-mmio:0/name", "package-0\n");
+    write_file(root / "sys/class/drm/card0/device/hwmon/hwmon3/power1_average", "215000000\n");
+    write_file(root / "sys/class/drm/card0/device/hwmon/hwmon3/power1_cap", "300000000\n");
+    write_file(root / "sys/class/power_supply/AC/type", "Mains\n");
+    write_file(root / "sys/class/power_supply/AC/online", "0\n");
+    write_file(root / "sys/class/power_supply/hidpp_battery_0/type", "Battery\n");
+    write_file(root / "sys/class/power_supply/hidpp_battery_0/scope", "Device\n");
+    write_file(root / "sys/class/power_supply/hidpp_battery_0/capacity", "12\n");
+    write_file(root / "sys/class/power_supply/BAT1/type", "Battery\n");
+    write_file(root / "sys/class/power_supply/BAT1/present", "1\n");
+    write_file(root / "sys/class/power_supply/BAT1/capacity", "64\n");
+    write_file(root / "sys/class/power_supply/BAT1/status", "Discharging\n");
+    write_file(root / "sys/class/power_supply/BAT1/power_now", "12500000\n");
+    write_file(root / "sys/class/power_supply/BAT1/energy_now", "25000000\n");
+    write_file(root / "sys/class/power_supply/BAT1/energy_full", "50000000\n");
+
+    using namespace pollen::linux_sensors;
+    CpuPower cpu = find_cpu_power(root);
+    CHECK(cpu.counters.size() == 1 && cpu.source == "RAPL" && !cpu.blocked);
+    CHECK(cpu.limit && *cpu.limit == 162.0);
+    CHECK(cpu.counters.size() == 1 && cpu.counters[0].max_range == 65532610987.0);
+    EnergyRate rate;
+    const auto t0 = std::chrono::steady_clock::now();
+    CHECK(!rate.update(1000000.0, 65532610987.0, t0));
+    const auto w = rate.update(1000000.0 + 85000000.0, 65532610987.0, t0 + std::chrono::seconds(1));
+    CHECK(w && std::fabs(*w - 85.0) < 1e-6);
+    const auto wrapped = rate.update(10000000.0, 86000000.0 + 9000000.0, t0 + std::chrono::seconds(2));
+    CHECK(wrapped && std::fabs(*wrapped - 19.0) < 1e-6);
+
+    const GpuPower gpu = read_gpu_power(root / "sys/class/drm/card0/device");
+    CHECK(gpu.watts && *gpu.watts == 215.0 && gpu.limit && *gpu.limit == 300.0);
+
+    const Battery b = read_battery(root);
+    CHECK(b.present && b.percent && *b.percent == 64.0 && b.state == "Discharging");
+    CHECK(b.watts && *b.watts == 12.5 && b.seconds && std::fabs(*b.seconds - 7200.0) < 1e-6);
+    CHECK(b.on_ac && !*b.on_ac);
+
+    write_file(root / "sys/class/hwmon/hwmon2/name", "zenpower\n");
+    write_file(root / "sys/class/hwmon/hwmon2/power1_input", "60000000\n");
+    write_file(root / "sys/class/hwmon/hwmon2/power2_input", "15000000\n");
+    fs::remove(root / "sys/class/powercap/intel-rapl:0/energy_uj");
+    cpu = find_cpu_power(root);
+    CHECK(cpu.counters.empty() && cpu.watts && *cpu.watts == 75.0 && cpu.source == "zenpower");
+
+#if !defined(_WIN32)
+    if (::geteuid() != 0) {
+        write_file(root / "sys/class/powercap/intel-rapl:0/energy_uj", "1\n");
+        fs::permissions(root / "sys/class/powercap/intel-rapl:0/energy_uj", fs::perms::none);
+        fs::remove_all(root / "sys/class/hwmon");
+        cpu = find_cpu_power(root);
+        CHECK(cpu.blocked && cpu.counters.empty());
+    }
+#endif
+
+    SensorSnapshot before, now;
+    before.cpu_energy = 100.0;
+    now.cpu_watts = 50.0;
+    now.gpu_watts = 200.0;
+    add_energy(now, before, 2.0);
+    CHECK(now.cpu_energy == 200.0 && now.gpu_energy == 400.0 && now.energy_seconds == 2.0);
+    SensorSnapshot later = now;
+    add_energy(later, now, 120.0);
+    CHECK(later.cpu_energy == 200.0 && later.energy_seconds == 2.0);
+
+    ModuleOptions o;
+    ModuleInputs in;
+    in.sensors.cpu_watts = 84.6;
+    in.sensors.gpu_watts = 227.2;
+    in.sensors.gpu_watts_limit = 360.0;
+    in.sensors.cpu_energy = 84.6 * 3600.0;
+    in.sensors.gpu_energy = 227.2 * 3600.0;
+    in.sensors.energy_seconds = 3600.0;
+    StatusValues v = all_module_values(o, in);
+    CHECK(v["power"] == "312 W");
+    CHECK(v["cpu_power"] == "85 W" && v["gpu_power"] == "227 W");
+    CHECK(v.count("gpu_power_limit") == 0 && v.count("energy") == 0 && v.count("battery") == 0);
+    CHECK(set_option(o, "power", "extra", "50"));
+    CHECK(set_option(o, "power", "efficiency", "90"));
+    CHECK(set_option(o, "power", "energy", "1"));
+    CHECK(set_option(o, "power", "cost", "1"));
+    CHECK(set_option(o, "power", "price", "0.20"));
+    CHECK(set_option(o, "power", "gpu_limit", "1"));
+    CHECK(set_option(o, "power", "gpu_power.percent", "1"));
+    v = all_module_values(o, in);
+    CHECK(v["power"] == "402 W");
+    CHECK(v["gpu_power"] == "63%" && v["gpu_power_limit"] == "360 W");
+    CHECK(v["energy"] == "402.0 Wh");
+    CHECK(v["energy_cost"] == "$0.08");
+    CHECK(set_option(o, "power", "currency", "\xe2\x82\xac"));
+    CHECK(set_option(o, "power", "currency_side", "after"));
+    CHECK(set_option(o, "power", "energy_unit", "kWh"));
+    in.sensors.energy_seconds = 36000.0;
+    in.sensors.cpu_energy *= 10.0;
+    in.sensors.gpu_energy *= 10.0;
+    v = all_module_values(o, in);
+    CHECK(v["energy"] == "4.02 kWh");
+    CHECK(v["energy_cost"] == "0.80 \xe2\x82\xac");
+
+    std::vector<std::string> problems;
+    add_modified_values("{cpu_power:kW} {gpu_power:amount,.1} {power:kW,.3} {energy:Wh,.0} {battery_state:sideways}", o, in, v, &problems);
+    CHECK(v["cpu_power:kW"] == "0.08 kW");
+    CHECK(v["gpu_power:amount,.1"] == "227.2 W");
+    CHECK(v["power:kW,.3"] == "0.402 kW");
+    CHECK(v["energy:Wh,.0"] == "4020 Wh");
+    CHECK(problems.size() == 1);
+
+    CHECK(set_option(o, "power", "battery", "1"));
+    in.sensors.battery_present = true;
+    in.sensors.battery_percent = 64.0;
+    in.sensors.battery_state = "Discharging";
+    in.sensors.battery_watts = 12.6;
+    in.sensors.battery_seconds = 7380.0;
+    v = all_module_values(o, in);
+    CHECK(v["battery"] == "64%" && v["battery_state"] == "Discharging" && v["battery_power"] == "13 W" && v["battery_time"] == "2h 3m");
+    in.sensors.battery_state = "Unknown";
+    in.sensors.on_ac = true;
+    v = all_module_values(o, in);
+    CHECK(v["battery_state"] == "Plugged in");
+
+    ModuleInputs none;
+    v = all_module_values(ModuleOptions{}, none);
+    CHECK(render_status("\xe2\x9a\xa1 {power} \xc2\xb7 CPU {cpu_power}", v).empty());
+    CHECK(format_power(1500.0, "auto", 0) == "1.50 kW");
+    CHECK(format_energy(999.0, "auto", 2) == "999.0 Wh");
+    fs::remove_all(root);
+}
+
 static void test_weather_parsing() {
     using namespace pollen;
     const std::string geo = "{\"results\":[{\"name\":\"Springfield\",\"latitude\":37.2,\"longitude\":-93.3,\"admin1\":\"Missouri\",\"country_code\":\"US\",\"country\":\"United States\"},"
@@ -1173,6 +1316,7 @@ int main() {
     test_query_discovery();
     test_fake_linux_sensors();
     test_modules();
+    test_power();
     test_weather_parsing();
     test_modifiers();
     test_vrchat_log();

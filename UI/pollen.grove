@@ -73,6 +73,7 @@
                         <row class="kv"><text class="k">GPU</text><text id="sys-gpu-name" class="v">-</text></row>
                         <row class="kv"><text class="k">Memory</text><text id="sys-mem" class="v">-</text></row>
                         <row class="kv"><text class="k">Video memory</text><text id="sys-vram" class="v">-</text></row>
+                        <row class="kv"><text class="k">Power</text><text id="sys-power" class="v">-</text></row>
                         <row class="kv"><text class="k">Now playing</text><text id="sys-song" class="v">-</text></row>
                         <div id="sys-warning" class="warning hidden"></div>
                     </column>

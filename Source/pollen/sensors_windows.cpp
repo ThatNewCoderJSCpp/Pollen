@@ -258,6 +258,52 @@ struct HardwareMonitor {
         rows->Release();
         return package ? package : hottest;
     }
+
+    void power(std::optional<double>& cpu, std::optional<double>& gpu) {
+        if (!running || !services) return;
+        BSTR lang = SysAllocString(L"WQL");
+        BSTR query = SysAllocString(L"SELECT Name, Identifier, Value FROM Sensor WHERE SensorType = 'Power'");
+        IEnumWbemClassObject* rows = nullptr;
+        const HRESULT hr = services->ExecQuery(lang, query, WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, nullptr, &rows);
+        SysFreeString(lang);
+        SysFreeString(query);
+        if (FAILED(hr) || !rows) return;
+        std::optional<double> cpu_any, gpu_any;
+        while (true) {
+            IWbemClassObject* row = nullptr;
+            ULONG got = 0;
+            if (rows->Next(2000, 1, &row, &got) != WBEM_S_NO_ERROR || got == 0) break;
+            VARIANT name, id, value;
+            VariantInit(&name);
+            VariantInit(&id);
+            VariantInit(&value);
+            row->Get(L"Name", 0, &name, nullptr, nullptr);
+            row->Get(L"Identifier", 0, &id, nullptr, nullptr);
+            row->Get(L"Value", 0, &value, nullptr, nullptr);
+            const std::wstring n = name.vt == VT_BSTR && name.bstrVal ? name.bstrVal : L"";
+            const std::wstring i = id.vt == VT_BSTR && id.bstrVal ? lower(id.bstrVal) : L"";
+            double v = -1.0;
+            if (value.vt == VT_R4) v = value.fltVal;
+            else if (value.vt == VT_R8) v = value.dblVal;
+            if (v >= 0.0 && v < 5000.0) {
+                const bool package = n == L"Package" || n == L"CPU Package" || n == L"GPU Package";
+                if (i.find(L"/amdcpu/") == 0 || i.find(L"/intelcpu/") == 0) {
+                    if (package && !cpu) cpu = v;
+                    if (!cpu_any) cpu_any = v;
+                } else if (i.find(L"/gpu-amd/") == 0 || i.find(L"/gpu-intel/") == 0) {
+                    if (package && !gpu) gpu = v;
+                    if (!gpu_any) gpu_any = v;
+                }
+            }
+            VariantClear(&name);
+            VariantClear(&id);
+            VariantClear(&value);
+            row->Release();
+        }
+        rows->Release();
+        if (!cpu) cpu = cpu_any;
+        if (!gpu) gpu = gpu_any;
+    }
 };
 
 std::string registry_string(const wchar_t* key, const wchar_t* value) {
@@ -440,9 +486,41 @@ struct Sampler::Impl {
                 if (n->percent) s.gpu_percent = n->percent;
                 if (n->total) s.vram_total = n->total;
                 if (n->used) s.vram_used = n->used;
+                s.gpu_watts = n->watts;
+                s.gpu_watts_limit = n->watts_limit;
+                if (s.gpu_watts) s.gpu_power_source = "NVIDIA (NVML)";
             }
         }
         s.cpu_temp = monitor.cpu_temp();
+        std::optional<double> lhm_cpu, lhm_gpu;
+        monitor.power(lhm_cpu, lhm_gpu);
+        s.cpu_watts = lhm_cpu;
+        if (s.cpu_watts) s.cpu_power_source = "Libre Hardware Monitor";
+        if (!s.gpu_watts && lhm_gpu) {
+            s.gpu_watts = lhm_gpu;
+            s.gpu_power_source = "Libre Hardware Monitor";
+        }
+        if (!s.cpu_watts) {
+            if (monitor.running) s.cpu_power_help = "Libre Hardware Monitor is running but isn't giving a CPU power reading. Close it and start it again with \"Run as administrator\".";
+            else s.cpu_power_help = "Windows doesn't let apps read the CPU's power on their own. To show it, install Libre Hardware Monitor (and the PawnIO driver it asks for), start it with \"Run as administrator\", and leave it running in the background. Pollen reads the power from it.";
+        }
+        if (!s.gpu_watts) {
+            if (adapter.found && adapter.vendor != 0x10de) s.gpu_power_help = "GPU power on Windows needs Libre Hardware Monitor running as administrator for AMD and Intel graphics.";
+            else s.gpu_power_help = "GPU power needs the NVIDIA driver to be installed (Pollen reads it through nvml.dll, which comes with the driver).";
+        }
+        SYSTEM_POWER_STATUS ps{};
+        if (GetSystemPowerStatus(&ps)) {
+            if (ps.ACLineStatus != 255) s.on_ac = ps.ACLineStatus == 1;
+            if (ps.BatteryFlag != 255 && !(ps.BatteryFlag & 128)) {
+                s.battery_present = true;
+                if (ps.BatteryLifePercent <= 100) s.battery_percent = ps.BatteryLifePercent;
+                if (ps.BatteryFlag & 8) s.battery_state = "Charging";
+                else if (ps.ACLineStatus == 0) s.battery_state = "Discharging";
+                else if (ps.BatteryLifePercent == 100) s.battery_state = "Full";
+                else s.battery_state = "Not charging";
+                if (ps.ACLineStatus == 0 && ps.BatteryLifeTime != static_cast<DWORD>(-1)) s.battery_seconds = static_cast<double>(ps.BatteryLifeTime);
+            }
+        }
         if (!s.cpu_temp) {
             if (monitor.running) {
                 s.cpu_temp_help = "Libre Hardware Monitor is running but isn't giving a CPU temperature. Close it and start it again with \"Run as administrator\", so its PawnIO driver can read the CPU's sensors.";

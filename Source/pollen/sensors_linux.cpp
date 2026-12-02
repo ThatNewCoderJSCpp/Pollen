@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdlib>
 #include <fstream>
 #include <map>
@@ -292,6 +293,143 @@ std::optional<DrmGpu> read_drm_gpu(const fs::path& root) {
         if (!best || size > best->vram_total.value_or(0.0)) best = g;
     }
     return best;
+}
+
+std::optional<double> read_microjoules(const fs::path& path) {
+    return read_number(path);
+}
+
+CpuPower find_cpu_power(const fs::path& root) {
+    CpuPower out;
+    double limit = 0.0;
+    bool any_limit = false;
+    for (const fs::path& zone : list_dir(under(root, "/sys/class/powercap"))) {
+        const std::string name = zone.filename().string();
+        if (name.compare(0, 11, "intel-rapl:") != 0 || name.find(':', 11) != std::string::npos) continue;
+        const std::string kind = trim(read_text(zone / "name"));
+        if (kind.compare(0, 7, "package") != 0) continue;
+        std::error_code ec;
+        if (!fs::exists(zone / "energy_uj", ec)) continue;
+        if (!read_microjoules(zone / "energy_uj")) {
+            out.blocked = true;
+            continue;
+        }
+        EnergyCounter c;
+        c.path = zone / "energy_uj";
+        c.max_range = read_number(zone / "max_energy_range_uj").value_or(0.0);
+        out.counters.push_back(c);
+        for (int i = 0; i < 4; ++i) {
+            const std::string n = "constraint_" + std::to_string(i);
+            if (trim(read_text(zone / (n + "_name"))) != "long_term") continue;
+            if (const auto uw = read_number(zone / (n + "_power_limit_uw"))) {
+                if (*uw > 0.0) {
+                    limit += *uw / 1e6;
+                    any_limit = true;
+                }
+            }
+        }
+    }
+    if (!out.counters.empty()) {
+        out.blocked = false;
+        out.source = "RAPL";
+        if (any_limit) out.limit = limit;
+        return out;
+    }
+    for (const fs::path& h : list_dir(under(root, "/sys/class/hwmon"))) {
+        if (trim(read_text(h / "name")) != "zenpower") continue;
+        double sum = 0.0;
+        bool any = false;
+        for (int i = 1; i <= 4; ++i) {
+            if (const auto uw = read_number(h / ("power" + std::to_string(i) + "_input"))) {
+                sum += *uw / 1e6;
+                any = true;
+            }
+        }
+        if (any) {
+            out.watts = sum;
+            out.source = "zenpower";
+            out.blocked = false;
+            return out;
+        }
+    }
+    return out;
+}
+
+GpuPower read_gpu_power(const fs::path& device) {
+    GpuPower out;
+    for (const fs::path& h : list_dir(device / "hwmon")) {
+        if (!out.watts) {
+            if (const auto uw = read_number(h / "power1_input")) out.watts = *uw / 1e6;
+            else if (const auto avg = read_number(h / "power1_average")) out.watts = *avg / 1e6;
+        }
+        if (!out.limit) {
+            if (const auto cap = read_number(h / "power1_cap")) {
+                if (*cap > 0.0) out.limit = *cap / 1e6;
+            } else if (const auto max = read_number(h / "power1_max")) {
+                if (*max > 0.0) out.limit = *max / 1e6;
+            }
+        }
+        if (!out.microjoules) out.microjoules = read_number(h / "energy1_input");
+    }
+    return out;
+}
+
+Battery read_battery(const fs::path& root) {
+    Battery out;
+    for (const fs::path& ps : list_dir(under(root, "/sys/class/power_supply"))) {
+        const std::string type = trim(read_text(ps / "type"));
+        if (type == "Mains" || type == "USB") {
+            if (const auto online = read_number(ps / "online")) {
+                if (*online > 0.0) out.on_ac = true;
+                else if (!out.on_ac) out.on_ac = false;
+            }
+            continue;
+        }
+        if (type != "Battery" || out.present) continue;
+        if (trim(read_text(ps / "scope")) == "Device") continue;
+        if (const auto present = read_number(ps / "present")) {
+            if (*present <= 0.0) continue;
+        }
+        out.present = true;
+        out.percent = read_number(ps / "capacity");
+        out.state = trim(read_text(ps / "status"));
+        std::optional<double> watts;
+        if (const auto uw = read_number(ps / "power_now")) watts = std::fabs(*uw) / 1e6;
+        const auto ua = read_number(ps / "current_now");
+        const auto uv = read_number(ps / "voltage_now");
+        if (!watts && ua && uv) watts = std::fabs(*ua) * *uv / 1e12;
+        if (watts && *watts > 0.0) out.watts = watts;
+        double now = 0.0, full = 0.0, rate = 0.0;
+        if (const auto e = read_number(ps / "energy_now")) {
+            now = *e;
+            full = read_number(ps / "energy_full").value_or(0.0);
+            rate = watts ? *watts * 1e6 : 0.0;
+        } else if (const auto c = read_number(ps / "charge_now")) {
+            now = *c;
+            full = read_number(ps / "charge_full").value_or(0.0);
+            rate = ua ? std::fabs(*ua) : 0.0;
+        }
+        if (rate > 0.0) {
+            if (out.state == "Discharging") out.seconds = now / rate * 3600.0;
+            else if (out.state == "Charging" && full > now) out.seconds = (full - now) / rate * 3600.0;
+        }
+        if (!out.percent && full > 0.0) out.percent = 100.0 * now / full;
+    }
+    return out;
+}
+
+std::optional<double> EnergyRate::update(double microjoules, double max_range, std::chrono::steady_clock::time_point now) {
+    std::optional<double> watts;
+    if (m_have) {
+        const double seconds = std::chrono::duration<double>(now - m_when).count();
+        double delta = microjoules - m_last;
+        if (delta < 0.0 && max_range > 0.0) delta += max_range;
+        if (seconds > 0.05 && delta >= 0.0) watts = delta / seconds / 1e6;
+    }
+    m_last = microjoules;
+    m_when = now;
+    m_have = true;
+    return watts;
 }
 
 } // namespace linux_sensors

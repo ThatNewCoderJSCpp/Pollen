@@ -125,6 +125,9 @@ std::string format_temp_in(double celsius, const std::string& unit, int decimals
 std::string format_speed(double kmh, const std::string& unit, int decimals);
 std::string format_both(const std::string& first, const std::string& second, const std::string& style);
 std::string format_clock(double mhz, const std::string& unit);
+std::string format_power(double watts, const std::string& unit, int decimals);
+std::string format_energy(double watt_hours, const std::string& unit, int decimals);
+std::string format_money(double amount, const std::string& sign, bool after, int decimals);
 std::string format_span(double seconds, bool days, bool seconds_shown, const std::string& style);
 std::string format_clock_time(const std::tm& tm, bool hour24, bool seconds, bool leading_zero);
 long long utc_offset_seconds(std::time_t t);

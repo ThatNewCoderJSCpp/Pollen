@@ -91,6 +91,16 @@ const Choices& clock_units() {
     return c;
 }
 
+const Choices& power_units() {
+    static const Choices c = { { "auto", "Automatic" }, { "W", "W" }, { "kW", "kW" } };
+    return c;
+}
+
+const Choices& energy_units() {
+    static const Choices c = { { "auto", "Automatic" }, { "Wh", "Wh" }, { "kWh", "kWh" } };
+    return c;
+}
+
 const Choices& offset_precisions() {
     static const Choices c = { { "auto", "What's needed" }, { "hours", "Hours (-5)" }, { "minutes", "Minutes (-5:00)" }, { "seconds", "Seconds (-5:00:00)" } };
     return c;
@@ -229,6 +239,48 @@ std::vector<ModuleDef> build_defs() {
             { "vram_vrchat", "video memory (VRAM) VRChat uses", "vrchat", "bytes", true },
         };
         m.example = "VRAM {vram_used} / {vram_total}";
+        d.push_back(m);
+    }
+    {
+        ModuleDef m;
+        m.id = "power";
+        m.title = "Power";
+        m.icon = "\xe2\x9a\xa1";
+        m.description = "How many watts the CPU and GPU are drawing, the energy used since Pollen opened and what it cost, and the battery on laptops and handhelds";
+        m.options = {
+            toggle("cpu", "CPU power", true),
+            toggle("gpu", "GPU power", true),
+            when(toggle("gpu_limit", "GPU power limit", false), "gpu=1"),
+            toggle("cpu_limit", "CPU power limit", false),
+            toggle("total", "Total", true),
+            when(number("extra", "Add for the rest of the computer (W)", OptionKind::Integer, "0", 0, 2000, "Pollen can only measure the CPU and GPU. Motherboard, RAM, drives, fans and lights usually add 30 to 80 W; put a guess here to count them in the total and the energy"), "total=1"),
+            when(number("efficiency", "Power supply efficiency (%)", OptionKind::Integer, "100", 50, 100, "Below 100 estimates what comes out of the wall instead of what the parts draw. About 90 is typical for an 80 Plus Gold supply"), "total=1"),
+            choice("power_unit", "Power in (default)", "W", power_units()),
+            choice("power_decimals", "Decimals for power", "0", { { "0", "0" }, { "1", "1" }, { "2", "2" } }),
+            toggle("energy", "Energy used since Pollen opened", false, "Counts the total (including what you added for the rest of the computer) every second while Pollen is open"),
+            when(choice("energy_unit", "Energy in (default)", "auto", energy_units()), "energy=1"),
+            when(choice("energy_decimals", "Decimals for energy", "2", { { "0", "0" }, { "1", "1" }, { "2", "2" }, { "3", "3" } }), "energy=1"),
+            toggle("cost", "What that energy cost", false),
+            when(number("price", "Price per kWh", OptionKind::Float, "0.15", 0, 100, "From your electricity bill, like 0.15 for 15 cents"), "cost=1"),
+            when(text("currency", "Currency sign", "$"), "cost=1"),
+            when(choice("currency_side", "Put the sign", "before", { { "before", "Before ($0.12)" }, { "after", "After (0,12 \xe2\x82\xac)" } }), "cost=1"),
+            when(choice("cost_decimals", "Decimals for cost", "2", { { "0", "0" }, { "1", "1" }, { "2", "2" }, { "3", "3" }, { "4", "4" } }), "cost=1"),
+            toggle("battery", "Battery", false, "For laptops and handhelds"),
+        };
+        m.placeholders = {
+            ph("power", "the CPU and GPU's power together (plus whatever you added for the rest of the computer), like 312 W", "total", "power"),
+            ph("cpu_power", "how much power the processor is drawing right now", "cpu", "power"),
+            { "gpu_power", "how much power the graphics card is drawing right now, or as a percentage of its limit", "gpu", "power", true },
+            ph("gpu_power_limit", "the most power the graphics card is allowed to draw", "gpu_limit", "power"),
+            ph("cpu_power_limit", "the processor's long-term power limit", "cpu_limit", "power"),
+            ph("energy", "energy used since Pollen opened, like 312.4 Wh or 1.25 kWh", "energy", "energy"),
+            ph("energy_cost", "what that energy cost", "cost"),
+            ph("battery", "battery charge, as a percentage", "battery", "percent"),
+            ph("battery_state", "Charging, Discharging, Full, Not charging or Plugged in", "battery"),
+            ph("battery_power", "how fast the battery is charging or draining", "battery", "power"),
+            ph("battery_time", "time until the battery is empty (or full, while charging)", "battery"),
+        };
+        m.example = "\xe2\x9a\xa1 {power} \xc2\xb7 CPU {cpu_power} \xc2\xb7 GPU {gpu_power}";
         d.push_back(m);
     }
     {
@@ -565,10 +617,14 @@ std::vector<OptionDef> placeholder_settings(const ModuleDef&, const PlaceholderD
         out.push_back(choice("also", "Also in", "default", with_default(with_none(speed_units()))));
     } else if (placeholder.units == "clock") {
         out.push_back(choice("unit", "Unit", "default", with_default(clock_units())));
+    } else if (placeholder.units == "power") {
+        out.push_back(choice("unit", "Unit", "default", with_default(power_units())));
+    } else if (placeholder.units == "energy") {
+        out.push_back(choice("unit", "Unit", "default", with_default(energy_units())));
     } else if (placeholder.units == "offset") {
         out.push_back(choice("precision", "Shows", "default", with_default(offset_precisions())));
     }
-    if (placeholder.units == "bytes" || placeholder.units == "temp" || placeholder.units == "speed" || placeholder.units == "percent" || placeholder.percent) {
+    if (placeholder.units == "bytes" || placeholder.units == "temp" || placeholder.units == "speed" || placeholder.units == "percent" || placeholder.units == "power" || placeholder.units == "energy" || placeholder.percent) {
         out.push_back(choice("decimals", "Decimals", "default", with_default(decimals)));
     }
     return out;
@@ -593,8 +649,12 @@ std::string placeholder_default(const ModuleOptions& options, const ModuleDef& m
     if (kind == "speed" && setting == "also") return option_value(options, module.id, "wind_also");
     if (kind == "clock" && setting == "unit") return option_value(options, module.id, "clock_unit");
     if (kind == "offset" && setting == "precision") return option_value(options, module.id, "offset_precision");
+    if (kind == "power" && setting == "unit") return option_value(options, module.id, "power_unit");
+    if (kind == "energy" && setting == "unit") return option_value(options, module.id, "energy_unit");
     if (setting == "decimals") {
         if (kind == "temp") return option_value(options, "units", "temp_decimals");
+        if (kind == "energy") return option_value(options, module.id, "energy_decimals");
+        if (kind == "power" && !(placeholder.percent && placeholder_value(options, module, placeholder, "percent") == "1")) return option_value(options, module.id, "power_decimals");
         if (kind == "speed") return option_value(options, module.id, "wind_decimals");
         if (kind == "bytes" && !(placeholder.percent && placeholder_value(options, module, placeholder, "percent") == "1")) return option_value(options, "units", "bytes_decimals");
         return option_value(options, "units", "percent_decimals");
@@ -819,6 +879,23 @@ std::string format_clock(double mhz, const std::string& unit) {
     return fixed(mhz / 1000.0, 2) + " GHz";
 }
 
+std::string format_power(double watts, const std::string& unit, int decimals) {
+    const int big = decimals < 2 ? 2 : decimals;
+    if (unit == "kW" || (unit == "auto" && std::fabs(watts) >= 1000.0)) return fixed(watts / 1000.0, big) + " kW";
+    return fixed(watts, decimals) + " W";
+}
+
+std::string format_energy(double watt_hours, const std::string& unit, int decimals) {
+    if (unit == "Wh" || (unit != "kWh" && std::fabs(watt_hours) < 1000.0)) return fixed(watt_hours, unit == "Wh" ? decimals : (decimals > 1 ? 1 : decimals)) + " Wh";
+    return fixed(watt_hours / 1000.0, decimals) + " kWh";
+}
+
+std::string format_money(double amount, const std::string& sign, bool after, int decimals) {
+    const std::string n = fixed(amount, decimals);
+    if (sign.empty()) return n;
+    return after ? n + " " + sign : sign + n;
+}
+
 std::string format_span(double seconds, bool days, bool seconds_shown, const std::string& style) {
     if (seconds < 0) seconds = 0;
     long long s = static_cast<long long>(seconds);
@@ -973,6 +1050,40 @@ void module_values(const ModuleDef& module, const ModuleOptions& options, const 
         v[id + "_free"] = amount(id + "_free", free, total);
         v[id + "_app"] = amount(id + "_app", ram ? s.ram_app : s.vram_app, total);
         v[id + "_vrchat"] = s.vrchat_running ? amount(id + "_vrchat", ram ? s.ram_vrchat : s.vram_vrchat, total) : u.unknown;
+    } else if (id == "power") {
+        auto watts = [&](const std::string& name, const std::optional<double>& w) {
+            if (!w) return u.unknown;
+            return format_power(*w, setting(name, "unit"), decimals(name, to_int(option_value(options, id, "power_decimals"), 0)));
+        };
+        const double extra = to_double(option_value(options, id, "extra"), 0.0);
+        double efficiency = to_double(option_value(options, id, "efficiency"), 100.0) / 100.0;
+        if (!(efficiency > 0.0) || efficiency > 1.0) efficiency = 1.0;
+        std::optional<double> total;
+        if (s.cpu_watts || s.gpu_watts) total = (s.cpu_watts.value_or(0.0) + s.gpu_watts.value_or(0.0) + extra) / efficiency;
+        v["power"] = watts("power", total);
+        v["cpu_power"] = watts("cpu_power", s.cpu_watts);
+        if (s.gpu_watts && setting("gpu_power", "percent") == "1") v["gpu_power"] = s.gpu_watts_limit && *s.gpu_watts_limit > 0.0 ? pct("gpu_power", 100.0 * *s.gpu_watts / *s.gpu_watts_limit) : u.unknown;
+        else v["gpu_power"] = watts("gpu_power", s.gpu_watts);
+        v["gpu_power_limit"] = watts("gpu_power_limit", s.gpu_watts_limit);
+        v["cpu_power_limit"] = watts("cpu_power_limit", s.cpu_watts_limit);
+        if (s.energy_seconds > 0.0) {
+            const double wh = (s.cpu_energy + s.gpu_energy + extra * s.energy_seconds) / efficiency / 3600.0;
+            v["energy"] = format_energy(wh, setting("energy", "unit"), decimals("energy", to_int(option_value(options, id, "energy_decimals"), 2)));
+            const double cost = wh / 1000.0 * to_double(option_value(options, id, "price"), 0.0);
+            v["energy_cost"] = format_money(cost, option_value(options, id, "currency"), option_value(options, id, "currency_side") == "after", to_int(option_value(options, id, "cost_decimals"), 2));
+        } else {
+            v["energy"] = v["energy_cost"] = u.unknown;
+        }
+        if (s.battery_present) {
+            v["battery"] = known(s.battery_percent, [&](double p) { return pct("battery", p); });
+            std::string state = s.battery_state;
+            if ((state.empty() || state == "Unknown") && s.on_ac) state = *s.on_ac ? "Plugged in" : "Discharging";
+            v["battery_state"] = state.empty() ? u.unknown : state;
+            v["battery_power"] = watts("battery_power", s.battery_watts);
+            v["battery_time"] = s.battery_seconds ? format_span(*s.battery_seconds, true, false, "short") : u.unknown;
+        } else {
+            v["battery"] = v["battery_state"] = v["battery_power"] = v["battery_time"] = u.unknown;
+        }
     } else if (id == "uptime") {
         const bool days = option_on(options, id, "days");
         const bool secs = option_on(options, id, "seconds");
@@ -1284,6 +1395,12 @@ std::vector<std::string> placeholder_examples(const ModuleDef& module, const Pla
     } else if (p.units == "clock") {
         out.push_back("{" + n + ":GHz}");
         out.push_back("{" + n + ":MHz}");
+    } else if (p.units == "power") {
+        out.push_back("{" + n + ":W}");
+        out.push_back("{" + n + ":kW}");
+    } else if (p.units == "energy") {
+        out.push_back("{" + n + ":Wh}");
+        out.push_back("{" + n + ":kWh}");
     } else if (p.units == "offset") {
         out.push_back("{" + n + ":hours}");
         out.push_back("{" + n + ":minutes}");

@@ -16,6 +16,8 @@ struct NvmlSample {
     std::optional<double> mhz;
     std::optional<double> total;
     std::optional<double> used;
+    std::optional<double> watts;
+    std::optional<double> watts_limit;
     std::vector<std::pair<long, double>> processes;
 };
 

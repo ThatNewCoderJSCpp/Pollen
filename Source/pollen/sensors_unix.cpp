@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstdio>
 #include <fstream>
+#include <map>
 #include <sstream>
 #include <thread>
 #include <unistd.h>
@@ -33,6 +34,8 @@ struct Sampler::Impl {
     std::chrono::steady_clock::time_point next_vrchat_scan;
     std::optional<linux_sensors::DrmGpu> drm_static;
     std::string drm_name;
+    std::map<std::string, linux_sensors::EnergyRate> cpu_rates;
+    linux_sensors::EnergyRate gpu_rate;
 
     void cpu_percent(SensorSnapshot& s, std::uint64_t idle, std::uint64_t total) {
         if (have_last && total > last_total) {
@@ -86,6 +89,8 @@ struct Sampler::Impl {
         int mib[2] = { CTL_KERN, KERN_BOOTTIME };
         if (sysctl(mib, 2, &boot, &len, nullptr, 0) == 0) s.uptime = static_cast<double>(std::time(nullptr) - boot.tv_sec);
         s.notes = "temperatures and GPU readings aren't available on macOS yet";
+        s.cpu_power_help = "Power readings aren't available on macOS yet.";
+        s.gpu_power_help = s.cpu_power_help;
     }
 #else
     void sample(SensorSnapshot& s) {
@@ -126,6 +131,9 @@ struct Sampler::Impl {
         double secs = 0.0;
         if (up >> secs) s.uptime = secs;
 
+        cpu_power(s, now);
+        battery(s);
+
         if (root == "/" && nvml.available()) {
             if (const auto n = nvml.sample()) {
                 s.gpu_source = "NVIDIA (NVML)";
@@ -135,6 +143,10 @@ struct Sampler::Impl {
                 s.gpu_mhz = n->mhz;
                 s.vram_total = n->total;
                 s.vram_used = n->used;
+                s.gpu_watts = n->watts;
+                s.gpu_watts_limit = n->watts_limit;
+                if (s.gpu_watts) s.gpu_power_source = s.gpu_source;
+                if (!s.gpu_watts) s.gpu_power_help = "The NVIDIA driver isn't giving a power reading for this card.";
                 for (const auto& p : n->processes) {
                     if (p.first == self) s.vram_app = p.second;
                     if (vrchat_pid > 0 && p.first == vrchat_pid) s.vram_vrchat = p.second;
@@ -162,7 +174,52 @@ struct Sampler::Impl {
             s.vram_used = g->vram_used;
             s.vram_app = linux_sensors::fdinfo_vram(root, self, g->slot);
             if (vrchat_pid > 0) s.vram_vrchat = linux_sensors::fdinfo_vram(root, vrchat_pid, g->slot);
+            const linux_sensors::GpuPower p = linux_sensors::read_gpu_power(g->device);
+            s.gpu_watts = p.watts;
+            s.gpu_watts_limit = p.limit;
+            if (!s.gpu_watts && p.microjoules) s.gpu_watts = gpu_rate.update(*p.microjoules, 0.0, now);
+            if (s.gpu_watts || p.microjoules) s.gpu_power_source = s.gpu_source;
+            if (!s.gpu_watts && !p.microjoules) s.gpu_power_help = "This graphics card's driver doesn't give a power reading.";
+        } else {
+            s.gpu_power_help = "No graphics card readings found.";
         }
+    }
+
+    void cpu_power(SensorSnapshot& s, std::chrono::steady_clock::time_point now) {
+        const linux_sensors::CpuPower p = linux_sensors::find_cpu_power(root);
+        s.cpu_power_source = p.source;
+        s.cpu_watts_limit = p.limit;
+        if (p.watts) {
+            s.cpu_watts = p.watts;
+            return;
+        }
+        if (!p.counters.empty()) {
+            double sum = 0.0;
+            bool all = true;
+            for (const linux_sensors::EnergyCounter& c : p.counters) {
+                const auto uj = linux_sensors::read_microjoules(c.path);
+                const auto w = uj ? cpu_rates[c.path.string()].update(*uj, c.max_range, now) : std::nullopt;
+                if (w) sum += *w;
+                else all = false;
+            }
+            if (all) s.cpu_watts = sum;
+            return;
+        }
+        if (p.blocked) {
+            s.cpu_power_help = "Linux only lets root read the CPU's power meter. To let Pollen read it until the next reboot, run: sudo chmod o+r /sys/class/powercap/intel-rapl:*/energy_uj  To keep it after rebooting, run: echo 'z /sys/class/powercap/intel-rapl:*/energy_uj 0444 - - -' | sudo tee /etc/tmpfiles.d/pollen-power.conf  Linux locked it down because the meter can leak a little about what other programs are doing; only do this on your own computer.";
+        } else {
+            s.cpu_power_help = "No CPU power meter found. Intel and AMD processors have one when Linux's intel_rapl_msr module is loaded (sudo modprobe intel_rapl_msr).";
+        }
+    }
+
+    void battery(SensorSnapshot& s) {
+        const linux_sensors::Battery b = linux_sensors::read_battery(root);
+        s.battery_present = b.present;
+        s.battery_percent = b.percent;
+        s.battery_state = b.state;
+        s.battery_watts = b.watts;
+        s.battery_seconds = b.seconds;
+        s.on_ac = b.on_ac;
     }
 #endif
 };

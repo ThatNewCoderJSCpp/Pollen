@@ -555,6 +555,12 @@ std::string Session::module_status(const std::string& module) const {
         return out;
     }
     if (module == "ram" && !s.vrchat_running) return "VRChat isn't running, so its value is blank";
+    if (module == "power") {
+        std::string out = s.cpu_watts ? "CPU power from " + (s.cpu_power_source.empty() ? std::string("its power meter") : s.cpu_power_source) : std::string("No CPU power reading");
+        out += s.gpu_watts ? ". GPU power from " + (s.gpu_power_source.empty() ? std::string("its driver") : s.gpu_power_source) : std::string(". No GPU power reading");
+        if (option_on(m_settings.modules, "power", "battery") && !s.battery_present) out += ". No battery found";
+        return out;
+    }
     if (module == "media") {
         const NowPlaying np = m_media.now_playing();
         if (!np.available || !np.has_song()) return np.reason;
@@ -566,6 +572,12 @@ std::string Session::module_warning(const std::string& module) const {
     const SensorSnapshot s = m_sensors.snapshot();
     if (module == "cpu" && option_on(m_settings.modules, "cpu", "temp")) return s.cpu_temp_help;
     if (module == "gpu" && option_on(m_settings.modules, "gpu", "temp")) return s.gpu_temp_help;
+    if (module == "power") {
+        std::string out;
+        if (option_on(m_settings.modules, "power", "cpu") && !s.cpu_watts) out = s.cpu_power_help;
+        if (option_on(m_settings.modules, "power", "gpu") && !s.gpu_watts && !s.gpu_power_help.empty()) out += (out.empty() ? "" : "\n") + s.gpu_power_help;
+        return out;
+    }
     return std::string();
 }
 
