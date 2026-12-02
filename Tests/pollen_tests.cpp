@@ -686,6 +686,7 @@ static void test_modules() {
 static void test_power() {
     namespace fs = std::filesystem;
     using namespace pollen;
+#if !defined(_WIN32)
     const fs::path root = fs::temp_directory_path() / "pollen-fake-power";
     fs::remove_all(root);
     write_file(root / "sys/class/powercap/intel-rapl:0/name", "package-0\n");
@@ -739,7 +740,6 @@ static void test_power() {
     cpu = find_cpu_power(root);
     CHECK(cpu.counters.empty() && cpu.watts && *cpu.watts == 75.0 && cpu.source == "zenpower");
 
-#if !defined(_WIN32)
     if (::geteuid() != 0) {
         write_file(root / "sys/class/powercap/intel-rapl:0/energy_uj", "1\n");
         fs::permissions(root / "sys/class/powercap/intel-rapl:0/energy_uj", fs::perms::none);
@@ -747,7 +747,8 @@ static void test_power() {
         cpu = find_cpu_power(root);
         CHECK(cpu.blocked && cpu.counters.empty());
     }
-#endif
+    fs::remove_all(root);
+#endif // !defined(_WIN32)
 
     SensorSnapshot before, now;
     before.cpu_energy = 100.0;
@@ -819,7 +820,6 @@ static void test_power() {
     CHECK(render_status("\xe2\x9a\xa1 {power} \xc2\xb7 CPU {cpu_power}", v).empty());
     CHECK(format_power(1500.0, "auto", 0) == "1.50 kW");
     CHECK(format_energy(999.0, "auto", 2) == "999.0 Wh");
-    fs::remove_all(root);
 }
 
 static void test_weather_parsing() {
