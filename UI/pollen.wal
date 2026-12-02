@@ -297,7 +297,7 @@ function build_params() -> void {
     clear(box);
     auto: rows = call("params", param_filter).split("\n");
     long int: shown = 0l;
-    for (long int: i = 0l; i < rows.size(); i += 1l) {
+    for (unsigned long int: i = 0ul; i < rows.size(); i += 1ul) {
         auto: f = rows[i].split("\t");
         if (f.size() < 6l) then {
             continue;
@@ -411,7 +411,7 @@ function update_params() -> void {
     }
     auto: rows = call("params", param_filter).split("\n");
     long int: shown = 0l;
-    for (long int: i = 0l; i < rows.size() && shown < param_rows; i += 1l) {
+    for (unsigned long int: i = 0ul; i < rows.size() && shown < param_rows; i += 1ul) {
         auto: f = rows[i].split("\t");
         if (f.size() < 6l) then {
             continue;
@@ -468,7 +468,7 @@ function update_log() -> void {
         return;
     }
     auto: rows = call("log", log_seq).split("\n");
-    for (long int: i = 0l; i < rows.size(); i += 1l) {
+    for (unsigned long int: i = 0ul; i < rows.size(); i += 1ul) {
         auto: f = rows[i].split("\t");
         if (f.size() < 4l) then {
             continue;
@@ -480,7 +480,7 @@ function update_log() -> void {
 
 function load_settings() -> void {
     auto: rows = call("settings", "").split("\n");
-    for (long int: i = 0l; i < rows.size(); i += 1l) {
+    for (unsigned long int: i = 0ul; i < rows.size(); i += 1ul) {
         auto: f = rows[i].split("\t");
         if (f.size() < 2l) then {
             continue;
@@ -608,7 +608,7 @@ function build_module_grid() -> void {
     grove::Element: grid = grove::get_by_id("module-grid");
     clear(grid);
     auto: rows = call("modules", "").split("\n");
-    for (long int: i = 0l; i < rows.size(); i += 1l) {
+    for (unsigned long int: i = 0ul; i < rows.size(); i += 1ul) {
         auto: f = rows[i].split("\t");
         if (f.size() < 7l) then {
             continue;
@@ -645,7 +645,7 @@ function update_module_grid() -> void {
         return;
     }
     auto: rows = call("modules", "").split("\n");
-    for (long int: i = 0l; i < rows.size(); i += 1l) {
+    for (unsigned long int: i = 0ul; i < rows.size(); i += 1ul) {
         auto: f = rows[i].split("\t");
         if (f.size() < 7l) then {
             continue;
@@ -677,7 +677,7 @@ function build_module_options() -> void {
     grove::Element: box = grove::get_by_id("mm-options");
     clear(box);
     auto: rows = call("module_options", module_open).split("\n");
-    for (long int: i = 0l; i < rows.size(); i += 1l) {
+    for (unsigned long int: i = 0ul; i < rows.size(); i += 1ul) {
         auto: f = rows[i].split("\t");
         if (f.size() < 8l) then {
             continue;
@@ -704,7 +704,7 @@ function build_module_options() -> void {
                 grove::Element: sel = grove::create_element("input_select");
                 sel.set_attribute("class", "mm-input");
                 auto: choices = f[5].split("|");
-                for (long int: c = 0l; c < choices.size(); c += 1l) {
+                for (unsigned long int: c = 0ul; c < choices.size(); c += 1ul) {
                     auto: pair = choices[c].split("=");
                     if (pair.size() < 2l) then {
                         continue;
@@ -785,7 +785,7 @@ function add_placeholder_settings(grove::Element&: row, const string&: name) -> 
     auto: rows = call("placeholder_options", tab2(module_open, name)).split("\n");
     grove::Element: box = el("row", "ph-settings", "");
     long int: count = 0l;
-    for (long int: i = 0l; i < rows.size(); i += 1l) {
+    for (unsigned long int: i = 0ul; i < rows.size(); i += 1ul) {
         auto: f = rows[i].split("\t");
         if (f.size() < 6l) then {
             continue;
@@ -813,7 +813,7 @@ function add_placeholder_settings(grove::Element&: row, const string&: name) -> 
             grove::Element: sel = grove::create_element("input_select");
             sel.set_attribute("class", "ph-select");
             auto: choices = f[5].split("|");
-            for (long int: c = 0l; c < choices.size(); c += 1l) {
+            for (unsigned long int: c = 0ul; c < choices.size(); c += 1ul) {
                 auto: kv = choices[c].split("=");
                 if (kv.size() < 2l) then {
                     continue;
@@ -854,7 +854,7 @@ function update_module_chips() -> void {
     clear(box);
     auto: rows = call("module_placeholders", module_open).split("\n");
     long int: shown = 0l;
-    for (long int: i = 0l; i < rows.size(); i += 1l) {
+    for (unsigned long int: i = 0ul; i < rows.size(); i += 1ul) {
         auto: f = rows[i].split("\t");
         if (f.size() < 4l) then {
             continue;
@@ -893,7 +893,7 @@ function add_examples(grove::Element&: row, const string&: examples) -> void {
     grove::Element: box = el("row", "ph-examples", "");
     box.append_child(el("text", "ph-label", "Just here:"));
     auto: list = examples.split("|");
-    for (long int: i = 0l; i < list.size(); i += 1l) {
+    for (unsigned long int: i = 0ul; i < list.size(); i += 1ul) {
         string: snippet = list[i];
         if (snippet.empty()) then {
             continue;
@@ -953,7 +953,7 @@ function fill_status_chips() -> void {
     grove::Element: box = grove::get_by_id("placeholders");
     clear(box);
     auto: rows = call("placeholders", "").split("\n");
-    for (long int: i = 0l; i < rows.size(); i += 1l) {
+    for (unsigned long int: i = 0ul; i < rows.size(); i += 1ul) {
         auto: f = rows[i].split("\t");
         if (f[0].empty()) then {
             continue;
@@ -984,7 +984,7 @@ function fill_folders() -> void {
     clear(box);
     auto: rows = call("folders", "").split("\n");
     long int: n = 0l;
-    for (long int: i = 0l; i < rows.size(); i += 1l) {
+    for (unsigned long int: i = 0ul; i < rows.size(); i += 1ul) {
         if (rows[i].empty()) then {
             continue;
         }
@@ -1319,7 +1319,7 @@ function status_class(const string&: status) -> string {
 function activity_flags() -> string {
     string: out = "";
     auto: ids = "f-friends|f-joins|f-online|f-moves|f-status".split("|");
-    for (long int: i = 0l; i < ids.size(); i += 1l) {
+    for (unsigned long int: i = 0ul; i < ids.size(); i += 1ul) {
         if (grove::get_by_id(ids[i]).value_bool()) then {
             out = out + "1";
         } else then {
@@ -1409,7 +1409,7 @@ function update_world() -> void {
     string: found = "0";
     string: in_world = "0";
     string: file = "";
-    for (long int: i = 0l; i < rows.size(); i += 1l) {
+    for (unsigned long int: i = 0ul; i < rows.size(); i += 1ul) {
         auto: f = rows[i].split("\t");
         if (f.size() < 2l) then {
             continue;
@@ -1460,7 +1460,7 @@ function build_players() -> void {
     clear(box);
     auto: rows = listing.split("\n");
     long int: n = 0l;
-    for (long int: i = 0l; i < rows.size(); i += 1l) {
+    for (unsigned long int: i = 0ul; i < rows.size(); i += 1ul) {
         auto: f = rows[i].split("\t");
         if (f.size() < 4l) then {
             continue;
@@ -1494,7 +1494,7 @@ function update_activity(bool: reset) -> void {
         vrc_act_seq = "0";
     }
     auto: rows = call("vrc_activity", tab2(vrc_act_seq, activity_flags())).split("\n");
-    for (long int: i = 0l; i < rows.size(); i += 1l) {
+    for (unsigned long int: i = 0ul; i < rows.size(); i += 1ul) {
         auto: f = rows[i].split("\t");
         if (f.size() < 5l) then {
             continue;
@@ -1564,7 +1564,7 @@ function build_friends() -> void {
     long int: shown = 0l;
     long int: online = 0l;
     long int: web = 0l;
-    for (long int: i = 0l; i < rows.size(); i += 1l) {
+    for (unsigned long int: i = 0ul; i < rows.size(); i += 1ul) {
         auto: f = rows[i].split("\t");
         if (f.size() < 8l) then {
             continue;
@@ -1643,7 +1643,7 @@ function fav_row(const string&: kind, const string&: line, const string&: groups
         first.set_inner_text("Move to another group...");
         sel.append_child(first);
         auto: choices = groups.split("|");
-        for (long int: c = 0l; c < choices.size(); c += 1l) {
+        for (unsigned long int: c = 0ul; c < choices.size(); c += 1ul) {
             auto: kv = choices[c].split("=");
             if (kv.size() < 2l || kv[0] == f[5]) then {
                 continue;
@@ -1711,7 +1711,7 @@ function build_favorites() -> void {
     }
     auto: rows = call("vrc_collection", tab3(kind, grove::get_by_id("fav-filter").value_string(), archived)).split("\n");
     long int: shown = 0l;
-    for (long int: i = 0l; i < rows.size(); i += 1l) {
+    for (unsigned long int: i = 0ul; i < rows.size(); i += 1ul) {
         auto: f = rows[i].split("\t");
         if (f.size() < 8l) then {
             continue;
